@@ -34,6 +34,9 @@ fungerar helt utan nät och gör inga anrop till någon server.
   ger graviditetsläge med vecka och beräknat förlossningsdatum.
 - **Insikter**: snittlängd, variation, regelbundenhet, varje cykel som en rad streck och en
   temperaturkurva.
+- **Importera tidigare mens**: klistra in text där du har antecknat dina mens, till exempel från
+  Anteckningar eller från en skärmdump. Lingon hittar datumen, du granskar listan och rättar det som
+  blivit fel, och först då sparas något. Se [Importera från anteckningar](#importera-från-anteckningar).
 - **Hälsosignaler**: en lugn notis om cyklerna är kortare än 21 eller längre än 35 dagar, varierar mer
   än nio dagar, om mensen varar längre än sju dagar, om blödningarna är rikliga eller om mensen
   uteblivit i 90 dagar.
@@ -95,6 +98,30 @@ Bra att veta:
 - Låt iCloud-nyckelringen spara lösenordet om du vill. Då kan du logga in med Face ID.
 - Ikonen och namnet "Lingon" avslöjar inte vad appen är till för.
 
+## Importera från anteckningar
+
+Har du skrivit upp dina mens någon annanstans kan du föra över dem: **Mer → Importera från
+anteckningar**, eller länken under datumfältet när du skapar kontot.
+
+1. Kopiera texten.
+   - **Skärmdump**: öppna bilden i Bilder och tryck på Livetext-knappen, eller håll fingret på texten.
+     Välj Markera alla och sedan Kopiera. iPhone läser texten i bilden själv, utan nät.
+   - **Anteckningar**: markera texten och välj Kopiera.
+2. Gå tillbaka till Lingon, klistra in och tryck **Hitta datum**. Appen låses inte om du är tillbaka
+   inom fem minuter, även med "Lås direkt".
+3. Granska listan. Varje rad visar hur många dagar det var sedan mensen före, och en cykel kortare än
+   15 eller längre än 60 dagar markeras så att du kan kontrollera datumet. Ändra datum och längd, ta
+   bort rader eller lägg till fler.
+4. Tryck **Importera**.
+
+Lingon förstår till exempel `12/3`, `12.3.2025`, `12 mars`, `12:e mars 2025`, `2025-03-12`, `12–16 mars`
+och `12/3 – 16/3`, en mens per rad. En längd som `5 dagar` eller `(6 d)` efter datumet används, annars
+din vanliga menslängd. En lista med varje blödningsdag slås ihop till en mens. Saknas året räknar appen
+bakåt från idag, och en rad med bara ett årtal, som `2024`, gäller raderna under den. Rader om ägglossning
+och datum i framtiden hoppas över, och dagar du redan har loggat skrivs aldrig över.
+
+Bilden laddas aldrig upp i Lingon. Det är bara texten som klistras in, och den tolkas på telefonen.
+
 ## Begränsningar
 
 - **Inga pushnotiser.** Påminnelser på iPhone kräver en server som skickar dem, och det strider mot
@@ -115,14 +142,14 @@ python3 -m http.server 8000
 Tester:
 
 ```bash
-node --test tests/*.test.mjs                 # cykellogik och kryptering
+node --test tests/*.test.mjs                 # cykellogik, kryptering och import
 node tests/e2e.cjs http://localhost:8000 /tmp/skarmbilder   # helhetstest i Chromium, kräver Playwright
 ```
 
 Helhetstestet skapar konton, loggar, låser och låser upp, kontrollerar att lagringen och
 säkerhetskopian bara innehåller chiffertext, att inga anrop går utanför appens egen adress, att
-säkerhetskopian kan återställas i en ny webbläsare, att appen låses efter bortavaro och att den
-startar utan nät.
+säkerhetskopian kan återställas i en ny webbläsare, att import från inklistrad text fungerar, att
+appen låses efter bortavaro och att den startar utan nät.
 
 **När du ändrar en fil:** höj `VERSION` i `sw.js`, annars får telefonen inte uppdateringen.
 
@@ -133,6 +160,7 @@ startar utan nät.
 | `js/cycle.js` | Cykellogik: perioder, snitt, prognoser, faser, temperaturskifte. Ren JavaScript utan DOM. |
 | `js/crypto.js` | Nyckelhärledning, kryptering, lösenordsstyrka |
 | `js/vault.js` | Krypterade konton i IndexedDB, säkerhetskopior |
+| `js/importer.js` | Hittar mensdatum i inklistrad text |
 | `js/content.js` | Alla texter om faser, symtom och mål |
 | `js/app.js` | Vyerna |
 | `js/ui.js` | DOM-hjälpare, ikoner, datumformat |

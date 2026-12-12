@@ -1263,6 +1263,7 @@ dialog::backdrop {
   padding: 8px var(--pad) 24px;
   display: grid;
   align-content: start;
+  grid-auto-rows: max-content; /* annars kan rader krympa till noll när innehållet är högre än bladet */
   gap: 22px;
 }
 .sheet-foot {
@@ -1382,4 +1383,84 @@ dialog::backdrop {
     animation: none !important;
     transition-property: opacity, background-color, color !important;
   }
+}
+
+/* ---------- Importera ---------- */
+
+.link-start {
+  justify-self: start;
+  text-align: left;
+  padding-left: 0;
+}
+.imp-steps {
+  display: grid;
+  gap: 10px;
+  counter-reset: imp;
+  color: var(--ink-2);
+}
+.imp-steps li {
+  display: block;
+  position: relative;
+  padding-left: 30px;
+  text-wrap: pretty;
+}
+.imp-steps li::before {
+  counter-increment: imp;
+  content: counter(imp);
+  position: absolute;
+  left: 0;
+  top: 1px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--birch-sunk);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 650;
+  display: grid;
+  place-items: center;
+}
+.imp-steps strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.imp-list {
+  gap: 0;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.imp-row {
+  display: grid;
+  gap: 2px;
+  padding: 12px 0;
+}
+.imp-row + .imp-row {
+  border-top: 1px solid var(--seam-soft);
+}
+.imp-top {
+  display: grid;
+  grid-template-columns: 1fr 44px;
+  gap: 8px;
+  align-items: center;
+}
+.imp-row .stepper {
+  min-height: 48px;
+}
+.imp-row .field-hint:empty {
+  display: none;
+}
+.imp-foot {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+.imp-foot .form-error {
+  justify-self: stretch;
+  margin-bottom: 8px;
+}
+.onboarding > .link-start {
+  margin-top: -14px;
+}
+.onboarding > .field-hint:empty {
+  display: none;
 }

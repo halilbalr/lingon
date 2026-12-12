@@ -9,6 +9,7 @@ import {
 } from './cycle.js';
 import { AccountExists, InvalidLogin, createAccount, deleteAccount, readBackup, unlock } from './vault.js';
 import { passwordStrength } from './crypto.js';
+import { applyPeriods, parsePeriods } from './importer.js';
 import {
   AVOID_NOTE,
   CONCEIVE_TIPS,
@@ -27,7 +28,7 @@ import {
 import { fmtFull, fmtLong, fmtMonth, fmtShort, h, icon, plural, s, sprig, toast } from './ui.js';
 
 const app = document.getElementById('app');
-const state = { session: null, view: 'today', month: null, tipCat: null, authMode: 'login', suspendLock: false };
+const state = { session: null, view: 'today', month: null, tipCat: null, authMode: 'login', suspendLock: false, grace: 0 };
 let A = null; // senaste analysen, räknas om vid varje rendering
 
 const data = () => state.session.data;
@@ -89,6 +90,7 @@ async function lock() {
   const session = state.session;
   if (!session) return;
   state.session = null;
+  state.grace = 0;
   A = null;
   clearTimeout(saveTimer);
   document.querySelectorAll('dialog').forEach((d) => d.remove());
@@ -101,6 +103,8 @@ async function lock() {
 
 let hiddenAt = 0;
 let lastActive = Date.now();
+// Hur länge appen får vara i bakgrunden innan den låses. `grace` ger kort anstånd när man hämtar text från Bilder.
+const awayLimit = () => Math.max(settings().lockAfter * 1000, state.grace);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     // Döljer innehållet innan iOS tar sin bild till appväxlaren.
@@ -108,10 +112,10 @@ document.addEventListener('visibilitychange', () => {
     hiddenAt = Date.now();
     if (state.session) {
       flush();
-      if (!state.suspendLock && settings().lockAfter === 0) lock();
+      if (!state.suspendLock && awayLimit() === 0) lock();
     }
   } else {
-    if (state.session && !state.suspendLock && Date.now() - hiddenAt > settings().lockAfter * 1000) lock();
+    if (state.session && !state.suspendLock && Date.now() - hiddenAt > awayLimit()) lock();
     document.body.classList.remove('veiled');
   }
 });
@@ -479,6 +483,7 @@ function onboardingView() {
       })
     );
   drawGoals();
+  const imported = h('p', { class: 'field-hint', role: 'status' });
 
   return h(
     'div',
@@ -490,6 +495,18 @@ function onboardingView() {
     goals,
     h('h2', { class: 'sub', text: 'Senaste mens' }),
     field('Första dagen', date, h('span', { class: 'field-hint', text: 'Minns du inte? Lämna tomt och logga nästa gång den kommer.' })),
+    h(
+      'button',
+      {
+        class: 'link link-start',
+        onclick: () =>
+          openImport((n) => {
+            if (n) imported.textContent = `${plural(n, 'mens', 'mens')} importerade. Fältet ovan kan du lämna tomt.`;
+          }),
+      },
+      'Har du antecknat tidigare mens? Importera dem'
+    ),
+    imported,
     h('h2', { class: 'sub', text: 'Ungefär hur brukar det vara?' }),
     h(
       'div',
@@ -1026,7 +1043,8 @@ function insightsView() {
       { class: 'hero-stat' },
       h('p', { class: 'eyebrow', text: 'Cykellängd i snitt' }),
       h('p', { class: 'hero-num' }, h('span', { text: st.avgCycle }), h('span', { class: 'hero-unit', text: 'dagar' })),
-      h('p', { class: 'hero-sub', text: st.usesDefaults ? 'Från dina inställningar. Logga två mens för att räkna på riktigt.' : `${REGULARITY[st.regularity]} · ${plural(st.count, 'cykel', 'cykler')} i underlaget` })
+      h('p', { class: 'hero-sub', text: st.usesDefaults ? 'Från dina inställningar. Logga två mens för att räkna på riktigt.' : `${REGULARITY[st.regularity]} · ${plural(st.count, 'cykel', 'cykler')} i underlaget` }),
+      st.usesDefaults ? h('button', { class: 'link link-start', onclick: () => openImport(render) }, 'Har du antecknat tidigare mens? Importera dem') : null
     ),
     h(
       'dl',
@@ -1210,6 +1228,189 @@ function openLog(key) {
     dlg.remove();
     flush();
     if (state.session) render();
+  });
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+/* ---------- Importera tidigare mens ---------- */
+
+const IMPORT_GRACE = 5 * 60 * 1000;
+
+function openImport(onDone) {
+  const t = today();
+  const dlg = h('dialog', { class: 'sheet', 'aria-labelledby': 'import-title' });
+  const text = h('textarea', { class: 'input textarea', rows: 5, maxlength: 20000, autocapitalize: 'off', spellcheck: 'false', placeholder: 'Klistra in här' });
+  const error = h('p', { class: 'form-error', role: 'alert' });
+  let rows = [];
+  let skipped = 0;
+
+  const show = (step) => {
+    dlg.replaceChildren(...step());
+    dlg.querySelector('.sheet-body').scrollTop = 0;
+  };
+  const head = (title, back) =>
+    h(
+      'header',
+      { class: 'sheet-head' },
+      back ? h('button', { class: 'icon-btn', 'aria-label': 'Tillbaka', onclick: back }, icon('left')) : h('span', {}),
+      h('div', { class: 'sheet-title' }, h('h2', { id: 'import-title', text: title })),
+      h('button', { class: 'icon-btn', 'aria-label': 'Stäng', onclick: () => dlg.close() }, icon('close'))
+    );
+
+  const find = () => {
+    const res = parsePeriods(text.value, t);
+    if (!res.periods.length) {
+      error.textContent = text.value.trim()
+        ? 'Hittade inga datum. Texten behöver dag och månad, till exempel 12/3 eller 12 mars.'
+        : 'Klistra in din text först.';
+      return;
+    }
+    error.textContent = '';
+    rows = res.periods.map((p) => ({ start: p.start, length: p.length || settings().periodLength }));
+    skipped = res.skipped;
+    show(reviewStep);
+  };
+
+  const pasteStep = () => [
+    head('Importera tidigare mens'),
+    h(
+      'div',
+      { class: 'sheet-body' },
+      h('p', { class: 'prose', text: 'Klistra in text där du har antecknat dina mens, så letar Lingon upp datumen. Texten tolkas här på telefonen och skickas ingenstans.' }),
+      field('Din text', text, h('span', { class: 'field-hint', text: 'Till exempel 12/3, 12 mars, 2026-03-12 eller 12–16 mars, en mens per rad. Rader om ägglossning hoppas över.' })),
+      h(
+        'section',
+        { class: 'log-sec' },
+        h('h3', { class: 'log-title', text: 'Så hämtar du texten' }),
+        h(
+          'ol',
+          { class: 'imp-steps' },
+          h('li', {}, h('strong', { text: 'Skärmdump: ' }), 'öppna bilden i Bilder och tryck på Livetext-knappen, eller håll fingret på texten. Välj Markera alla och sedan Kopiera.'),
+          h('li', {}, h('strong', { text: 'Anteckningar: ' }), 'markera texten och välj Kopiera.'),
+          h('li', {}, 'Kom tillbaka hit, håll fingret i rutan och välj Klistra in.')
+        ),
+        h('p', { class: 'field-hint', text: 'Appen låses inte om du är tillbaka inom fem minuter.' })
+      )
+    ),
+    h(
+      'footer',
+      { class: 'sheet-foot imp-foot' },
+      error,
+      h('button', { class: 'btn btn-primary btn-block', onclick: find }, 'Hitta datum'),
+      h('button', {
+        class: 'link',
+        onclick: () => {
+          rows = [{ start: '', length: settings().periodLength }];
+          skipped = 0;
+          show(reviewStep);
+        },
+      }, 'Skriv in datumen själv')
+    ),
+  ];
+
+  const reviewStep = () => {
+    const list = h('ol', { class: 'card card-flat imp-list' });
+    const summary = h('p', { class: 'prose' });
+    const submit = h('button', { class: 'btn btn-primary btn-block', onclick: () => commit() });
+    const items = [];
+
+    const valid = () => rows.filter((r) => r.start && r.start <= t);
+    const refresh = () => {
+      for (const it of items) {
+        const r = it.row;
+        const earlier = rows.filter((o) => o !== r && o.start && o.start < r.start).map((o) => o.start).sort().at(-1);
+        const gap = r.start && earlier ? diffDays(earlier, r.start) : null;
+        const odd = gap != null && (gap < 15 || gap > 60);
+        it.note.className = `field-hint${r.start > t ? ' is-error' : odd ? ' is-warn' : ''}`;
+        it.note.textContent = !r.start
+          ? 'Välj första dagen.'
+          : r.start > t
+            ? 'Datumet ligger i framtiden.'
+            : gap != null
+              ? `${plural(gap, 'dag', 'dagar')} efter ${fmtShort(earlier)}${odd ? ', kontrollera datumet' : ''}`
+              : '';
+      }
+      const n = valid().length;
+      summary.textContent = n
+        ? `${plural(n, 'mens', 'mens')} att importera. Kontrollera datum och längd.`
+        : 'Lägg till första dagen för varje mens du minns.';
+      submit.textContent = n ? `Importera ${plural(n, 'mens', 'mens')}` : 'Importera';
+      submit.disabled = !n;
+    };
+
+    const addItem = (row) => {
+      const date = h('input', { type: 'date', class: 'input', max: t, value: row.start, 'aria-label': 'Första dagen' });
+      date.addEventListener('change', () => {
+        row.start = date.value;
+        refresh();
+      });
+      const it = { row, note: h('p', {}) };
+      it.el = h(
+        'li',
+        { class: 'imp-row' },
+        h(
+          'div',
+          { class: 'imp-top' },
+          date,
+          h('button', {
+            class: 'icon-btn',
+            'aria-label': 'Ta bort raden',
+            onclick: () => {
+              rows = rows.filter((x) => x !== row);
+              items.splice(items.indexOf(it), 1);
+              it.el.remove();
+              refresh();
+            },
+          }, icon('close', 18))
+        ),
+        stepper('Längd', row.length, 1, 14, (v) => (row.length = v)),
+        it.note
+      );
+      items.push(it);
+      list.append(it.el);
+    };
+
+    const commit = () => {
+      const added = applyPeriods(data().days, valid(), settings().periodLength, t);
+      persist();
+      dlg.close();
+      toast(added ? `${plural(added, 'mens', 'mens')} importerade` : 'Inget nytt att lägga till, dagarna fanns redan.');
+      onDone?.(added);
+    };
+
+    rows.forEach(addItem);
+    refresh();
+    return [
+      head('Granska', () => show(pasteStep)),
+      h(
+        'div',
+        { class: 'sheet-body' },
+        summary,
+        skipped ? h('p', { class: 'field-hint', text: `${plural(skipped, 'datum', 'datum')} i framtiden hoppades över.` }) : null,
+        list,
+        h('button', {
+          class: 'btn btn-quiet btn-block',
+          onclick: () => {
+            const row = { start: '', length: settings().periodLength };
+            rows.push(row);
+            addItem(row);
+            refresh();
+          },
+        }, icon('plus', 18), 'Lägg till mens'),
+        h('p', { class: 'field-hint', text: 'Dagar du redan har loggat skrivs inte över. Där texten inte sa hur länge mensen varade används din vanliga längd.' })
+      ),
+      h('footer', { class: 'sheet-foot' }, submit),
+    ];
+  };
+
+  show(pasteStep);
+  // Ge tid att hämta texten från Bilder eller Anteckningar utan att appen låses.
+  state.grace = IMPORT_GRACE;
+  dlg.addEventListener('close', () => {
+    state.grace = 0;
+    dlg.remove();
+    flush();
   });
   document.body.append(dlg);
   dlg.showModal();
@@ -1405,6 +1606,13 @@ function settingsView() {
       stepper('Lutealfas', st.lutealLength, 8, 18, update('lutealLength')),
       stepper('Cykler i snittet', st.history, 3, 12, update('history'), 'st'),
       h('p', { class: 'field-hint', text: 'Längderna används tills du har egna cykler loggade. Lutealfasen ersätts av uppmätt värde när temperatur eller LH-test visar ägglossning.' })
+    ),
+    h('h2', { class: 'group-title', text: 'Tidigare mens' }),
+    h(
+      'section',
+      { class: 'card card-flat' },
+      h('button', { class: 'btn btn-quiet btn-block', onclick: () => openImport((n) => n && go('insights')) }, icon('calendar', 18), 'Importera från anteckningar'),
+      h('p', { class: 'field-hint', text: 'Klistra in datum från Anteckningar eller från en skärmdump med Livetext. Du granskar listan innan något sparas.' })
     ),
     customs.length
       ? [

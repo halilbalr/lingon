@@ -63,6 +63,19 @@ async function login(page, user, pw) {
   await page.getByRole('button', { name: 'Lås upp' }).click();
 }
 
+/** Låtsas att appen ligger i bakgrunden ett antal minuter och sedan öppnas igen. */
+function away(page, minutes) {
+  return page.evaluate((m) => {
+    const realNow = Date.now;
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Date.now = () => realNow() + m * 60 * 1000;
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Date.now = realNow;
+  }, minutes);
+}
+
 async function shot(page, name, opts = {}) {
   await page.waitForTimeout(350);
   await page.screenshot({ path: path.join(OUT, `${name}.png`), ...opts });
@@ -111,7 +124,59 @@ async function shot(page, name, opts = {}) {
   await page.getByText('Fel användarnamn eller lösenord.').waitFor();
   await login(page, 'Test', PW);
   await page.getByText('Mensdag 1').waitFor();
-  await page.getByRole('button', { name: 'Lås appen' }).click();
+
+  // Importera tidigare mens från inklistrad text (som från Anteckningar eller Livetext)
+  const dates = await page.evaluate(async () => {
+    const { todayKey, addDays } = await import('/js/cycle.js');
+    const t = todayKey();
+    const M = ['januari', 'februari', 'mars', 'april', 'maj', 'juni', 'juli', 'augusti', 'september', 'oktober', 'november', 'december'];
+    const d = (k) => Number(k.slice(8));
+    const m = (k) => Number(k.slice(5, 7));
+    const [a, b, c, e, f] = [-139, -110, -82, -53, -25].map((n) => addDays(t, n));
+    const text = [
+      'Mina mens',
+      `${d(b)}/${m(b)} 5 dagar`,
+      c,
+      `Ägglossning ${d(c) % 28 + 1}/${m(c)}`,
+      `${d(e)} ${M[m(e) - 1]} (6 d)`,
+      `${d(f)}/${m(f)}`,
+      addDays(t, 20),
+    ].join('\n');
+    return { text, a, b, c, e, f, bogus: addDays(a, -11) };
+  });
+  await page.getByRole('button', { name: 'Mer', exact: true }).click();
+  await page.getByRole('button', { name: 'Importera från anteckningar' }).click();
+  const imp = page.locator('dialog.sheet');
+  await imp.getByRole('button', { name: 'Hitta datum' }).click();
+  await imp.getByText('Klistra in din text först.').waitFor();
+  await imp.getByLabel('Din text').fill(dates.text);
+  await shot(page, '13-import-text');
+  // Ett par minuter i Bilder för att kopiera texten ska inte låsa appen, trots "Lås direkt"
+  await away(page, 2);
+  assert.ok(await imp.isVisible(), 'importen ska vara kvar efter en kort stund i en annan app');
+  await imp.getByRole('button', { name: 'Hitta datum' }).click();
+  await imp.getByText('4 mens att importera').waitFor();
+  await imp.getByText('1 datum i framtiden hoppades över.').waitFor();
+  const dateInputs = imp.locator('.imp-row input[type=date]');
+  assert.deepEqual(await dateInputs.evaluateAll((els) => els.map((x) => x.value)), [dates.b, dates.c, dates.e, dates.f]);
+  assert.deepEqual(await imp.locator('.imp-row .stepper-value').allTextContents(), ['5', '5', '6', '5']);
+  await imp.getByText(/^29 dagar efter \d+ \p{L}+$/u).waitFor();
+  // En äldre mens för hand, och en felskriven rad som varnas för och tas bort
+  await imp.getByRole('button', { name: 'Lägg till mens' }).click();
+  await dateInputs.last().fill(dates.a);
+  await imp.getByRole('button', { name: 'Lägg till mens' }).click();
+  await dateInputs.last().fill(dates.bogus);
+  await imp.getByText(/^11 dagar efter \d+ \p{L}+, kontrollera datumet$/u).waitFor();
+  await shot(page, '14-import-granska');
+  await imp.getByRole('button', { name: 'Ta bort raden' }).last().click();
+  assert.equal(await imp.getByText('kontrollera datumet').count(), 0);
+  await imp.getByRole('button', { name: 'Importera 5 mens' }).click();
+  await page.getByText('5 mens importerade').waitFor();
+  await page.getByText('5 cykler i underlaget').waitFor();
+
+  // När importen är stängd gäller "Lås direkt" igen
+  await away(page, 0);
+  await page.getByRole('button', { name: 'Lås upp' }).waitFor();
 
   // Konto med flera månaders data
   await seed(page);
@@ -193,15 +258,7 @@ async function shot(page, name, opts = {}) {
   await fresh.close();
 
   // Appen låses när den lämnas (inställd på 5 min: simulera 6 min i bakgrunden)
-  await page.evaluate(() => {
-    const realNow = Date.now;
-    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-    Date.now = () => realNow() + 6 * 60 * 1000;
-    Object.defineProperty(document, 'hidden', { value: false, configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-    Date.now = realNow;
-  });
+  await away(page, 6);
   await page.getByRole('button', { name: 'Lås upp' }).waitFor();
 
   // Fungerar utan nät när den väl har laddats en gång
