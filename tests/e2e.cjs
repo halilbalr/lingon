@@ -109,7 +109,14 @@ async function shot(page, name, opts = {}) {
   await page.getByRole('button', { name: 'Skapa konto' }).click();
   await page.getByRole('heading', { name: 'Berätta lite om din cykel' }).waitFor();
   await shot(page, '03-kom-igang', { fullPage: true });
-  await page.getByRole('radio', { name: /Försöker bli gravid/ }).click();
+  // Flera mål kan väljas, men minst ett måste vara kvar
+  const goal = (name) => page.getByRole('checkbox', { name });
+  await goal(/Försöker bli gravid/).click();
+  await goal(/Vill undvika graviditet/).click();
+  await goal(/Följa min cykel/).click();
+  for (const [name, on] of [[/Följa min cykel/, 'false'], [/Försöker bli gravid/, 'true'], [/Vill undvika graviditet/, 'true']]) {
+    assert.equal(await goal(name).getAttribute('aria-checked'), on);
+  }
   await page.getByRole('button', { name: 'Kom igång' }).click();
   await page.getByText('Välkommen till Lingon').waitFor();
   await shot(page, '04-tomt-lage');
@@ -117,6 +124,17 @@ async function shot(page, name, opts = {}) {
   // Logga mens idag via snabbvalet och kontrollera att fasen blir mens
   await page.getByRole('radio', { name: 'Medel' }).first().click();
   await page.getByText('Mensdag 1').waitFor();
+  // Båda målens kort visas
+  await page.locator('.fertile-strip').waitFor();
+  await page.getByRole('heading', { name: 'Dagar med högre risk' }).waitFor();
+  await page.getByRole('button', { name: 'Mer', exact: true }).click();
+  await goal(/Vill undvika graviditet/).click();
+  await goal(/Försöker bli gravid/).click();
+  await page.getByText('Välj minst ett mål.').waitFor();
+  assert.equal(await goal(/Försöker bli gravid/).getAttribute('aria-checked'), 'true');
+  await shot(page, '04b-mal', { clip: { x: 0, y: 0, width: 390, height: 844 } });
+  await goal(/Vill undvika graviditet/).click();
+  await page.getByRole('button', { name: 'Idag', exact: true }).click();
 
   // Lås och försök med fel lösenord
   await page.getByRole('button', { name: 'Lås appen' }).click();

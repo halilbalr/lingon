@@ -1,7 +1,7 @@
 // Service worker: sparar appens egna filer så att den fungerar helt utan nät.
 // Den rör aldrig användardata (den ligger krypterad i IndexedDB) och gör inga andra anrop.
 // Höj VERSION när någon fil ändras, annars får telefonen inte uppdateringen.
-const VERSION = 'lingon-v2';
+const VERSION = 'lingon-v3';
 const FILES = [
   './',
   './index.html',

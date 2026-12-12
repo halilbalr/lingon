@@ -34,6 +34,14 @@ let A = null; // senaste analysen, räknas om vid varje rendering
 const data = () => state.session.data;
 const settings = () => data().settings;
 const today = () => todayKey();
+/** Valda mål. Äldre data har ett enda mål i `goal`. */
+const goals = () => settings().goals || [settings().goal || 'track'];
+const wants = (id) => goals().includes(id);
+function setGoals(list) {
+  settings().goals = list;
+  delete settings().goal;
+  persist();
+}
 
 function newData(username) {
   return {
@@ -43,7 +51,7 @@ function newData(username) {
     onboarded: false,
     lastBackup: null,
     settings: {
-      goal: 'track',
+      goals: ['track'],
       cycleLength: 28,
       periodLength: 5,
       lutealLength: 14,
@@ -428,24 +436,30 @@ function authView() {
 
 /* ---------- Kom igång ---------- */
 
-function goalPicker(current, onpick) {
+function goalPicker(selected, onchange) {
   return h(
     'div',
-    { class: 'goals', role: 'radiogroup', 'aria-label': 'Mål' },
-    Object.entries(GOALS).map(([id, g]) =>
-      h(
+    { class: 'goals', role: 'group', 'aria-label': 'Mål, välj ett eller flera' },
+    Object.entries(GOALS).map(([id, g]) => {
+      const on = selected.includes(id);
+      return h(
         'button',
         {
           type: 'button',
-          role: 'radio',
+          role: 'checkbox',
           class: 'goal',
-          'aria-checked': String(current === id),
-          onclick: () => onpick(id),
+          'aria-checked': String(on),
+          onclick: () => {
+            const next = Object.keys(GOALS).filter((k) => (k === id ? !on : selected.includes(k)));
+            if (!next.length) return toast('Välj minst ett mål.');
+            onchange(next);
+          },
         },
         h('span', { class: 'goal-label', text: g.label }),
-        h('span', { class: 'goal-desc', text: g.desc })
-      )
-    )
+        h('span', { class: 'goal-desc', text: g.desc }),
+        h('span', { class: 'goal-check', 'aria-hidden': 'true' }, on ? icon('check', 16) : null)
+      );
+    })
   );
 }
 
@@ -474,11 +488,11 @@ function stepper(label, value, min, max, onchange, unit = 'dagar') {
 function onboardingView() {
   const st = settings();
   const date = h('input', { type: 'date', class: 'input', max: today() });
-  const goals = h('div', {});
+  const goalList = h('div', {});
   const drawGoals = () =>
-    goals.replaceChildren(
-      goalPicker(st.goal, (id) => {
-        st.goal = id;
+    goalList.replaceChildren(
+      goalPicker(goals(), (list) => {
+        setGoals(list);
         drawGoals();
       })
     );
@@ -492,7 +506,8 @@ function onboardingView() {
     h('h1', { class: 'display', text: 'Berätta lite om din cykel' }),
     h('p', { class: 'form-lead', text: 'Du kan ändra allt senare. Inget av det här lämnar telefonen.' }),
     h('h2', { class: 'sub', text: 'Vad vill du använda Lingon till?' }),
-    goals,
+    h('p', { class: 'field-hint goals-hint', text: 'Välj ett eller flera.' }),
+    goalList,
     h('h2', { class: 'sub', text: 'Senaste mens' }),
     field('Första dagen', date, h('span', { class: 'field-hint', text: 'Minns du inte? Lämna tomt och logga nästa gång den kommer.' })),
     h(
@@ -536,7 +551,7 @@ function onboardingView() {
 function tickTone(info, key, cur) {
   if (cur.pregnant) return 'mossa';
   if (info.flow >= 1 || key <= cur.periodEnd) return 'lingon';
-  if (settings().goal === 'avoid' ? info.risk : info.fertile) return 'hjortron';
+  if (wants('avoid') ? info.risk : info.fertile) return 'hjortron';
   return key < cur.ovulation.date ? 'mossa' : 'ljung';
 }
 
@@ -595,7 +610,6 @@ function dial() {
 
 function statusText() {
   const cur = A.current;
-  const goal = settings().goal;
   const t = A.today;
   if (!cur) {
     return {
@@ -610,7 +624,7 @@ function statusText() {
   if (cur.late > 0) {
     return {
       title: `Mensen är ${plural(cur.late, 'dag', 'dagar')} sen`,
-      sub: goal === 'conceive' ? 'Dags att göra ett graviditetstest?' : `Den väntades ${fmtShort(cur.nextPeriod)}.`,
+      sub: wants('conceive') ? 'Dags att göra ett graviditetstest?' : `Den väntades ${fmtShort(cur.nextPeriod)}.`,
     };
   }
   if (cur.phase === 'mens') {
@@ -624,10 +638,11 @@ function statusText() {
       : ov.date >= t
         ? `Ägglossning omkring ${fmtShort(ov.date)}.`
         : `Nästa mens omkring ${fmtShort(cur.nextPeriod)}.`;
-  if (goal === 'avoid' && info.risk) {
+  // Med båda målen valda går varningen om risk före.
+  if (wants('avoid') && info.risk) {
     return { title: 'Högre risk för graviditet', sub: 'Du är i det beräknade fertila fönstret. Använd skydd.' };
   }
-  if (goal === 'conceive' && info.fertile) {
+  if (wants('conceive') && info.fertile) {
     const title = info.ovulation
       ? 'Ägglossning idag'
       : info.fertility === 'hog'
@@ -816,7 +831,6 @@ function todayView() {
   const t = A.today;
   const cur = A.current;
   const status = statusText();
-  const goal = settings().goal;
   const phaseKey = cur ? cur.phase : null;
   return h(
     'div',
@@ -829,8 +843,8 @@ function todayView() {
       ? h('section', { class: 'tip-of-day' }, h('p', { class: 'eyebrow', text: 'Dagens tips' }), h('p', { class: 'quote', text: dailyTip(phaseKey) }))
       : null,
     phaseKey ? phaseCard(phaseKey) : null,
-    cur && !cur.pregnant && goal === 'conceive' ? conceiveCard() : null,
-    cur && !cur.pregnant && goal === 'avoid' ? avoidCard() : null,
+    cur && !cur.pregnant && wants('conceive') ? conceiveCard() : null,
+    cur && !cur.pregnant && wants('avoid') ? avoidCard() : null,
     flagsCard()
   );
 }
@@ -839,7 +853,7 @@ function todayView() {
 
 function calendarView() {
   const t = A.today;
-  const goal = settings().goal;
+  const avoid = wants('avoid');
   state.month ??= t.slice(0, 8) + '01';
   const first = state.month;
   const [y, m] = first.split('-').map(Number);
@@ -862,7 +876,7 @@ function calendarView() {
     if (info.flow >= 2) cls.push('is-period'), said.push('mens');
     else if (info.flow === 1) cls.push('is-spotting'), said.push('stänkblödning');
     else if (info.predictedPeriod) cls.push('is-predicted'), said.push('väntad mens');
-    if (goal === 'avoid' ? info.risk : info.fertile) cls.push('is-fertile'), said.push(goal === 'avoid' ? 'högre risk' : 'fertil');
+    if (avoid ? info.risk : info.fertile) cls.push('is-fertile'), said.push(avoid ? 'högre risk' : 'fertil');
     if (info.ovulation) cls.push('is-ovulation'), said.push('ägglossning');
     if (key === t) cls.push('is-today'), said.push('idag');
     if (key > t) cls.push('is-future');
@@ -886,7 +900,7 @@ function calendarView() {
     { class: 'legend' },
     h('li', {}, h('span', { class: 'sw sw-period' }), 'Mens'),
     h('li', {}, h('span', { class: 'sw sw-predicted' }), 'Väntad mens'),
-    h('li', {}, h('span', { class: 'sw sw-fertile' }), goal === 'avoid' ? 'Högre risk' : 'Fertilt fönster'),
+    h('li', {}, h('span', { class: 'sw sw-fertile' }), avoid ? 'Högre risk' : 'Fertilt fönster'),
     h('li', {}, h('span', { class: 'sw sw-ovulation' }), 'Ägglossning'),
     h('li', {}, h('span', { class: 'sw sw-dot' }), 'Loggad dag')
   );
@@ -1170,7 +1184,6 @@ function logContent(key, nav, close) {
   });
   notes.addEventListener('blur', () => setField(key, 'notes', notes.value.trim()));
 
-  const goal = settings().goal;
   return [
     h(
       'header',
@@ -1200,7 +1213,7 @@ function logContent(key, nav, close) {
       section(
         'Sex',
         chipGroup(SEX, log.sex || null, false, set('sex'), 'Sex'),
-        goal === 'avoid' && log.sex === 'oskyddat' && dayInfo(A, key).risk
+        wants('avoid') && log.sex === 'oskyddat' && dayInfo(A, key).risk
           ? h('p', { class: 'field-hint is-error', text: 'Den här dagen ligger i det beräknade riskfönstret. Akut p-piller finns receptfritt på apotek och fungerar bäst ju tidigare det tas.' })
           : null
       ),
@@ -1596,7 +1609,10 @@ function settingsView() {
       h('button', { class: 'btn btn-quiet btn-block', onclick: lock }, icon('lock', 18), 'Lås nu')
     ),
     h('h2', { class: 'group-title', text: 'Mål' }),
-    goalPicker(st.goal, rerender('goal')),
+    goalPicker(goals(), (list) => {
+      setGoals(list);
+      render();
+    }),
     h('h2', { class: 'group-title', text: 'Cykel' }),
     h(
       'section',

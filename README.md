@@ -25,11 +25,14 @@ fungerar helt utan nät och gör inga anrop till någon server.
 - **Prognoser**: nästa mens, ägglossning och fertilt fönster utifrån snittet av dina senaste cykler.
   Ägglossningen bekräftas av temperaturskifte (3-över-6-regeln) eller positivt LH-test, och uppmätt
   lutealfas ersätter standardvärdet på 14 dagar.
-- **Tre mål**:
+- **Tre mål**, välj ett eller flera:
   - *Följa min cykel*
   - *Försöker bli gravid*: fertilt fönster dag för dag och råd, till exempel om folsyra
   - *Vill undvika graviditet*: dagar med högre risk enligt kalendermetoden och en tydlig påminnelse om
     att appen inte är ett preventivmedel
+
+  Med både *Försöker bli gravid* och *Vill undvika graviditet* valda visas båda korten, och kalendern
+  och statusraden markerar riskdagarna, eftersom det fönstret är det bredare och försiktigare.
 - **Sen mens och graviditet**: appen räknar dagarna och föreslår graviditetstest. Ett positivt test
   ger graviditetsläge med vecka och beräknat förlossningsdatum.
 - **Insikter**: snittlängd, variation, regelbundenhet, varje cykel som en rad streck och en
